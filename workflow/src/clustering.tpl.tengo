@@ -3,6 +3,9 @@ exec := import("@platforma-sdk/workflow-tengo:exec")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 
 math := import("math")
+
+f := exec.formula
+
 clustcrRunnerSw := assets.importSoftware("@platforma-open/immunewatch.immunewatch-clustcr.software:cluster")
 processResultsSw := assets.importSoftware("@platforma-open/immunewatch.immunewatch-clustcr.software:process-results")
 createEmptyFilesSw := assets.importSoftware("@platforma-open/immunewatch.immunewatch-clustcr.software:create-empty-files")
@@ -81,12 +84,17 @@ self.body(func(inputs) {
 		// clusTCR, and emits the assignment (output.csv) + the representative->clonotype dedup mapping
 		// (dedup_mapping.tsv, consumed by process-results). clusTCR is non-deterministic, so the raw
 		// assignment is saved in the output: identical inputs then dedup by content (CID-conflict guard).
-		clustering := exec.builder().
-			software(clustcrRunnerSw).
-			mem(string(baseMemGiB) + "GiB").
-			cpu(cpu).
+		clusteringBuilder := exec.builder().
+			software(clustcrRunnerSw)
+		if !is_undefined(inputs.mem) {
+			clusteringBuilder = clusteringBuilder.mem(string(baseMemGiB) + "GiB").cpu(cpu)
+		} else {
+			// 2x measured need: 1.5 GiB + 225 x input bytes, at least 4 GiB
+			clusteringBuilder = clusteringBuilder.resources({ onCPU: { cpu: cpu, ram: f.size("input").times(225).plus(f.mib(1536)).atLeast(f.gib(4)).staticFallback(f.gib(32)) } })
+		}
+		clustering := clusteringBuilder.
 			printErrStreamToStdout().
-			addFile("input.tsv", seqTable).
+			addFile("input.tsv", seqTable, { tag: "input" }).
 			arg("input.tsv").
 			arg("output.csv").
 			arg("dedup_mapping.tsv").
@@ -102,11 +110,16 @@ self.body(func(inputs) {
 
 		// Step 2: expand to clonotypes, kalign centroid/medoid/distance, medoid-relabel -> TSVs.
 		resultBuilder := exec.builder().
-			software(processResultsSw).
-			mem(string(int(math.max(32, baseMemGiB / 2))) + "GiB").
-			cpu(8).
+			software(processResultsSw)
+		if !is_undefined(inputs.mem) {
+			resultBuilder = resultBuilder.mem(string(int(math.max(32, baseMemGiB / 2))) + "GiB").cpu(8)
+		} else {
+			// 2x measured need: 0.7 GiB + 41 x clone table bytes, at least 4 GiB
+			resultBuilder = resultBuilder.resources({ onCPU: { cpu: 8, ram: f.size("table").times(41).plus(f.mib(717)).atLeast(f.gib(4)).staticFallback(f.gib(32)) } })
+		}
+		resultBuilder = resultBuilder.
 			addFile("clusters.csv", clusters).
-			addFile("cloneTable.tsv", cloneTable).
+			addFile("cloneTable.tsv", cloneTable, { tag: "table" }).
 			addFile("dedup_mapping.tsv", clustering.getFile("dedup_mapping.tsv")).
 			arg("--consensus-threshold").arg(string(consensusThreshold))
 
