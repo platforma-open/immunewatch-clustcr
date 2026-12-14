@@ -61,6 +61,7 @@ self.body(func(inputs) {
 			saveFile("cluster-to-seq-top.tsv").
 			saveFile("cluster-radius-top.tsv").
 			saveFile("abundances-top.tsv").
+			oomRetry().
 			run()
 
 		return {
@@ -103,6 +104,7 @@ self.body(func(inputs) {
 			saveFile("output.csv").
 			saveFile("dedup_mapping.tsv").
 			saveStdoutStream().
+			oomRetry().
 			run()
 
 		clusters := clustering.getFile("output.csv")
@@ -137,6 +139,7 @@ self.body(func(inputs) {
 			saveFile("cluster-to-seq-top.tsv").
 			saveFile("cluster-radius-top.tsv").
 			saveFile("abundances-top.tsv").
+			oomRetry().
 			run()
 
 		return {
