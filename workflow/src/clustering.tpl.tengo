@@ -1,5 +1,5 @@
 self := import("@platforma-sdk/workflow-tengo:tpl")
-units := import("@platforma-sdk/workflow-tengo:units")
+resources := import(":resources")
 exec := import("@platforma-sdk/workflow-tengo:exec")
 execLimits := import("@platforma-sdk/workflow-tengo:exec.limits")
 execConstants := import("@platforma-sdk/workflow-tengo:exec.constants")
@@ -87,13 +87,8 @@ self.body(func(inputs) {
 		// (dedup_mapping.tsv, consumed by process-results). clusTCR is non-deterministic, so the raw
 		// assignment is saved in the output: identical inputs then dedup by content (CID-conflict guard).
 		clusteringBuilder := exec.builder().
-			software(clustcrRunnerSw)
-		if !is_undefined(inputs.mem) {
-			clusteringBuilder = clusteringBuilder.mem(int(inputs.mem * units.GiB)).cpu(cpu)
-		} else {
-			// 2x measured need: 1.5 GiB + 225 x input bytes, at least 4 GiB
-			clusteringBuilder = clusteringBuilder.resources({ onCPU: { cpu: cpu, ram: f.size("input").times(225).plus(f.mib(1536)).atLeast(f.gib(4)).staticFallback(f.gib(32)) } })
-		}
+			software(clustcrRunnerSw).
+			resources({ onCPU: { cpu: cpu, ram: resources.clusteringRam(cpu, inputs.mem) } })
 		if execLimits.oomFallbacksSupported(execConstants.HEAVY_QUEUE) {
 			clusteringBuilder.oomRetry()
 		}
