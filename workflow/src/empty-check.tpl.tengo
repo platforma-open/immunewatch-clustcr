@@ -1,5 +1,7 @@
 self := import("@platforma-sdk/workflow-tengo:tpl")
 exec := import("@platforma-sdk/workflow-tengo:exec")
+limits := import("@platforma-sdk/workflow-tengo:exec.limits")
+execConstants := import("@platforma-sdk/workflow-tengo:exec.constants")
 assets:= import("@platforma-sdk/workflow-tengo:assets")
 
 emptyCheckSw := assets.importSoftware("@platforma-open/immunewatch.immunewatch-clustcr.software:empty-check")
@@ -14,7 +16,7 @@ self.defineOutputs("emptyResult")
 
 self.body(func(inputs) {
 	// Run script to check if input table is empty
-	emptyCheck := exec.builder().
+	emptyCheckBuilder := exec.builder().
 			software(emptyCheckSw).
 			mem("512MiB").
 			cpu(1).
@@ -23,9 +25,11 @@ self.body(func(inputs) {
 			arg("--input").arg("sequences.tsv").
 			arg("--input-separator").arg("\t").
 			saveFileContent("isFileEmpty.txt").
-			printErrStreamToStdout().
-			oomRetry().
-			run()
+			printErrStreamToStdout()
+	if limits.oomFallbacksSupported(execConstants.HEAVY_QUEUE) {
+		emptyCheckBuilder.oomRetry()
+	}
+	emptyCheck := emptyCheckBuilder.run()
 
     return {
         emptyResult: emptyCheck.getFileContent("isFileEmpty.txt")
