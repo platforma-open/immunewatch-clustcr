@@ -119,6 +119,7 @@ self.body(func(inputs) {
 			resultBuilder = resultBuilder.mem(string(int(math.max(32, inputs.mem / 2))) + "GiB").cpu(8)
 		} else {
 			// 2x measured need: 0.7 GiB + 41 x clone table bytes, at least 4 GiB
+			// Backends without resource formulas use the previous 32 GiB request.
 			resultBuilder = resultBuilder.resources({ onCPU: { cpu: 8, ram: f.size("table").times(41).plus(f.mib(717)).atLeast(f.gib(4)).staticFallback(f.gib(32)) } })
 		}
 		resultBuilder = resultBuilder.

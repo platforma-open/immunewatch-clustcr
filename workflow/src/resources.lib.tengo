@@ -10,6 +10,7 @@ clusteringRam := func(cpu, memGiB) {
 	// Worker memory also grows with input size at high concurrency.
 	input := f.size("input")
 	workers := input.times(5).atLeast(f.mib(256)).times(cpu)
+	// Backends without resource formulas reserve 32 GiB plus 512 MiB per CPU.
 	return input.times(225).plus(f.mib(1536)).atLeast(f.gib(4)).
 		plus(workers).staticFallback(32 * units.GiB + cpu * 512 * units.MiB)
 }
