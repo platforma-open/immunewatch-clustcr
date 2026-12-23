@@ -1,3 +1,5 @@
+exportTable := import(":export-table")
+units := import("@platforma-sdk/workflow-tengo:units")
 wf := import("@platforma-sdk/workflow-tengo:workflow")
 assets:= import("@platforma-sdk/workflow-tengo:assets")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
@@ -37,30 +39,6 @@ setTableProps := func(spec, label, visibility, orderPriority, ...description) {
 	return maps.deepMerge(spec, {
 		annotations: annotations
 	})
-}
-
-// A TSV builder restricted to the rows of an optional subset column. Without one it is the plain
-// xsv builder. With one, every column is its own filtered primary, full-joined as the plain one is.
-newTableBuilder := func(filterColumn) {
-	if is_undefined(filterColumn) {
-		return pframes.tsvFileBuilder()
-	}
-	tb := pframes.tableBuilder("tsv").setJoinMode("full")
-	nColumns := 0
-	return {
-		add: func(column, opts) {
-			tb.addPrimary("col" + string(nColumns), {
-				__isPrimaryRef: "v1",
-				column: column,
-				filter: filterColumn
-				}, opts)
-			nColumns += 1
-		},
-		setAxisHeader: func(matcher, header) { tb.setAxisHeader(matcher, header) },
-		mem: func(amount) { tb.mem(amount) },
-		cpu: func(amount) { tb.cpu(amount) },
-		build: func() { return tb.build() }
-	}
 }
 
 wf.prepare(func(args) {
@@ -127,8 +105,12 @@ wf.body(func(args) {
 	if !is_undefined(args.mem) {
 		baseMemGiB = args.mem
 	}
-	defaultConvMem := string(int(math.max(16, baseMemGiB / 8))) + "GiB"
-	defaultConvCpu := 1
+	// A flat formula keeps the initial grant and allows PTabler to retry on OOM.
+	convBytes := int(math.max(16, baseMemGiB / 8)) * units.GiB
+	importOptions := {
+		splitDataAndSpec: true, cpu: 1,
+		memSlope: 0, memIntercept: convBytes, memFloor: convBytes
+	}
 
 	// Optional subset filter; both tables keep only its clonotypes, so only they are clustered
 	filterColumn := undefined
@@ -137,18 +119,15 @@ wf.body(func(args) {
 	}
 
 	// Clustering input table: clonotypeKey + sequence_N (CDR3 chain[s]) + (single + V-gene) v_gene.
-	seqTableBuilder := newTableBuilder(filterColumn)
-	seqTableBuilder.mem(string(int(math.max(32, baseMemGiB / 4))) + "GiB")
-	seqTableBuilder.cpu(4)
-
-	seqTableBuilder.setAxisHeader(datasetSpec.axesSpec[1].name, "clonotypeKey")
+	sequenceInputs := []
 	for nr, seq in sequencesRef {
-		seqTableBuilder.add(columns.getColumn(seq), {header: "sequence_" + string(nr)})
+		sequenceInputs = append(sequenceInputs, { column: columns.getColumn(seq), header: "sequence_" + string(nr) })
 	}
 	if sel.mode != "paired" && !is_undefined(sel.vGeneRef) {
-		seqTableBuilder.add(columns.getColumn(sel.vGeneRef), {header: "v_gene"})
+		sequenceInputs = append(sequenceInputs, { column: columns.getColumn(sel.vGeneRef), header: "v_gene" })
 	}
-	seqTable := seqTableBuilder.build()
+	tableBytes := int(math.max(32, baseMemGiB / 4)) * units.GiB
+	seqTable := exportTable(sequenceInputs, ["clonotypeKey"], filterColumn, tableBytes)
 
 	// Check if input pcols are empty
 	emptyCheckAnalysis := render.create(emptyCheckTpl, {
@@ -168,27 +147,16 @@ wf.body(func(args) {
 	mappingRef := anonymizationResult.output("mapping")
 
 	// clone table
-	cloneTableBuilder := newTableBuilder(filterColumn)
-	cloneTableBuilder.add({ spec: abundanceColumn.spec, data: anonymizedAbundanceData }, {header: "abundance"})
+	cloneColumns := [{
+		column: { spec: abundanceColumn.spec, data: anonymizedAbundanceData }, header: "abundance"
+	}]
 	for nr, seq in sequencesRef {
-		cloneTableBuilder.add(columns.getColumn(seq), {header: "sequence_" + string(nr)})
+		cloneColumns = append(cloneColumns, { column: columns.getColumn(seq), header: "sequence_" + string(nr) })
 	}
-	// Get the array of label columns using the correct method
-	clonotypeKeyLabelsArray := columns.getColumns("clonotypeKeyLabels")
-	// Check if we have any label columns and use the first one
-	if len(clonotypeKeyLabelsArray) > 0 {
-		cloneTableBuilder.add(clonotypeKeyLabelsArray[0], {header: "clonotypeKeyLabel"})
-	} else {
-		// Handle case where no label columns found
-		ll.panic("No clonotype key label columns found")
-	}
-	// cloneTable.add("VGene", {header: "VGene"})
-	// cloneTable.add("JGene", {header: "JGene"})
-	cloneTableBuilder.setAxisHeader(abundanceSpec.axesSpec[0].name, "sampleId")
-	cloneTableBuilder.setAxisHeader(abundanceSpec.axesSpec[1].name, "clonotypeKey")
-	cloneTableBuilder.mem(string(int(math.max(32, baseMemGiB / 4))) + "GiB")
-	cloneTableBuilder.cpu(4)
-	cloneTable := cloneTableBuilder.build()
+	labels := columns.getColumns("clonotypeKeyLabels")
+	ll.assert(len(labels) > 0, "No clonotype key label columns found")
+	cloneColumns = append(cloneColumns, { column: labels[0], header: "clonotypeKeyLabel" })
+	cloneTable := exportTable(cloneColumns, ["sampleId", "clonotypeKey"], filterColumn, tableBytes)
 
 	/////////// Run clustering template ///////////
 	// Analysis only runs when emptyOrNot resolves to "notEmpty".
@@ -297,7 +265,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 1
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	abundancesPerClusterPf := xsv.importFile(clusteringAnalysis.output("abundancesPerCluster"), "tsv", {
 		axes: [{
@@ -342,7 +310,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	cloneToClusterPf := xsv.importFile(clusteringAnalysis.output("cloneToCluster"), "tsv", {
 		axes: [{
@@ -360,7 +328,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	cloneToClusterLinkPf := xsv.importFile(clusteringAnalysis.output("cloneToCluster"), "tsv", {
 		axes: [{
@@ -382,7 +350,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	seqColumns := [
 		{
@@ -477,7 +445,7 @@ wf.body(func(args) {
 		columns: seqColumns,
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	distancesPf := xsv.importFile(clusteringAnalysis.output("distanceToCentroid"), "tsv", {
 		axes: [{
@@ -501,7 +469,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	clusterRadiusPf := xsv.importFile(clusteringAnalysis.output("clusterRadius"), "tsv", {
 		axes: [{
@@ -524,7 +492,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	traceLabel := traceLabelLib.build(args, columns, sel)
 
@@ -597,7 +565,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 1
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	clusterToSeqTopPf := xsv.importFile(clusteringAnalysis.output("clusterToSeqTop"), "tsv", {
 		axes: [{
@@ -607,7 +575,7 @@ wf.body(func(args) {
 		columns: seqColumns,
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	clusterRadiusTopPf := xsv.importFile(clusteringAnalysis.output("clusterRadiusTop"), "tsv", {
 		axes: [{
@@ -629,7 +597,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	bubblePlotPfBuilder := pframes.pFrameBuilder()
 	for pf in [abundancesTopPf, clusterToSeqTopPf, clusterRadiusTopPf] {

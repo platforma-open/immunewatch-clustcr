@@ -1,8 +1,9 @@
 self := import("@platforma-sdk/workflow-tengo:tpl")
+resources := import(":resources")
 exec := import("@platforma-sdk/workflow-tengo:exec")
+execLimits := import("@platforma-sdk/workflow-tengo:exec.limits")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 
-math := import("math")
 clustcrRunnerSw := assets.importSoftware("@platforma-open/immunewatch.immunewatch-clustcr.software:cluster")
 processResultsSw := assets.importSoftware("@platforma-open/immunewatch.immunewatch-clustcr.software:process-results")
 createEmptyFilesSw := assets.importSoftware("@platforma-open/immunewatch.immunewatch-clustcr.software:create-empty-files")
@@ -32,10 +33,6 @@ self.body(func(inputs) {
 	consensusThreshold := is_undefined(inputs.consensusThreshold) ? 0.6 : inputs.consensusThreshold
 	weightByAbundance := is_undefined(inputs.weightByAbundance) ? false : inputs.weightByAbundance
 
-	baseMemGiB := 32
-	if !is_undefined(inputs.mem) {
-		baseMemGiB = inputs.mem
-	}
 	cpu := 16
 	if !is_undefined(inputs.cpu) {
 		cpu = inputs.cpu
@@ -43,12 +40,9 @@ self.body(func(inputs) {
 
 	if string(inputs.emptyOrNot.getData()) == "empty" {
 		// Empty input: header-only files with the same schema the real run produces.
-		emptyFilesBuilder := exec.builder().
+		emptyFiles := resources.emptyFiles(exec.builder(), execLimits.oomFallbacksSupported).
 			software(createEmptyFilesSw).
-			mem("1GiB").
-			cpu(1).
-			arg("--num-sequences").arg(string(numSequences))
-		emptyFiles := emptyFilesBuilder.
+			arg("--num-sequences").arg(string(numSequences)).
 			saveFile("abundances.tsv").
 			saveFile("cluster-to-seq.tsv").
 			saveFile("clone-to-cluster.tsv").
@@ -81,12 +75,9 @@ self.body(func(inputs) {
 		// clusTCR, and emits the assignment (output.csv) + the representative->clonotype dedup mapping
 		// (dedup_mapping.tsv, consumed by process-results). clusTCR is non-deterministic, so the raw
 		// assignment is saved in the output: identical inputs then dedup by content (CID-conflict guard).
-		clustering := exec.builder().
+		clustering := resources.clustering(exec.builder(), cpu, inputs.mem, seqTable, execLimits.oomFallbacksSupported).
 			software(clustcrRunnerSw).
-			mem(string(baseMemGiB) + "GiB").
-			cpu(cpu).
 			printErrStreamToStdout().
-			addFile("input.tsv", seqTable).
 			arg("input.tsv").
 			arg("output.csv").
 			arg("dedup_mapping.tsv").
@@ -101,12 +92,9 @@ self.body(func(inputs) {
 		clustcrLog := clustering.getStdoutStream()
 
 		// Step 2: expand to clonotypes, kalign centroid/medoid/distance, medoid-relabel -> TSVs.
-		resultBuilder := exec.builder().
+		resultBuilder := resources.results(exec.builder(), inputs.mem, cloneTable, execLimits.oomFallbacksSupported).
 			software(processResultsSw).
-			mem(string(int(math.max(32, baseMemGiB / 2))) + "GiB").
-			cpu(8).
 			addFile("clusters.csv", clusters).
-			addFile("cloneTable.tsv", cloneTable).
 			addFile("dedup_mapping.tsv", clustering.getFile("dedup_mapping.tsv")).
 			arg("--consensus-threshold").arg(string(consensusThreshold))
 

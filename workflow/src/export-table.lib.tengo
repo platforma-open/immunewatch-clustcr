@@ -1,0 +1,29 @@
+pt := import("@platforma-sdk/workflow-tengo:pt")
+
+// The first column spans all output axes. Full-join each filtered column separately
+// so a missing sequence does not discard a clonotype.
+export func(columns, axisHeaders, filter, bytes) {
+	entries := []
+	fields := []
+	for i, header in axisHeaders {
+		fields = append(fields, pt.sc.axis(columns[0].column.spec.axesSpec[i]).alias(header))
+	}
+	for i, item in columns {
+		entry := pt.p.column(item.header, item.column)
+		if !is_undefined(filter) {
+			entry = pt.p.inner(entry, pt.p.column("filter" + string(i), filter))
+		}
+		entries = append(entries, entry)
+		fields = append(fields, pt.col(item.header))
+	}
+
+	// A flat formula keeps the initial grant and allows PTabler to retry on OOM.
+	wf := pt.workflow().cpu(4).memSlope(0).memIntercept(bytes).memFloor(bytes)
+	df := wf.frame(len(entries) == 1 ? entries[0] : pt.p.full(entries...))
+	if is_undefined(filter) {
+		// Match the plain TSV builder. The filtered builder leaves nulls unchanged.
+		df = df.select(pt.sc.numeric().fillNull(""), pt.sc.string().fillNull(""))
+	}
+	df.select(fields...).save("result.tsv")
+	return wf.run().getFile("result.tsv")
+}

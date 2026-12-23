@@ -51,7 +51,7 @@
       "support": "mailto:support@milaboratories.com",
       "description": "TCR clustering by shared antigen specificity: groups clonotypes that likely recognize the same antigen using ClusTCR.",
       "longDescription": "file:../docs/description.md",
-      "changelog": "file:../CHANGELOG.md",
+      "changelog": "file:CHANGELOG.md",
       "tags": [
         "airr",
         "downstream",

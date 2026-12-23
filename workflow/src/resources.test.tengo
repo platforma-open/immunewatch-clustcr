@@ -1,0 +1,86 @@
+test := import("@platforma-sdk/workflow-tengo:test")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+fallback := import("@platforma-sdk/workflow-tengo:exec.fallback")
+units := import("@platforma-sdk/workflow-tengo:units")
+resources := import(":resources")
+f := exec.formula
+
+// Capture the request and file bindings without creating backend file references.
+// The SDK builder applies the resources and builds the actual retry chain.
+check := func(configure, cpu, expectedBytes, expectedTag, expectedFile) {
+	ram := undefined
+	for enabled in [false, true] {
+		cmd := exec.builder()
+		apply := cmd.resources
+		cmd.resources = func(spec) {
+			test.isEqual("heavy", spec.queue)
+			test.isEqual(cpu, spec.onCPU.cpu)
+			ram = spec.onCPU.ram
+			return apply(spec)
+		}
+		tags := {}
+		cmd.addFile = func(name, file, opts) {
+			test.isEqual(expectedFile, name)
+			test.isEqual(expectedTag, file)
+			test.isEqual(expectedTag, opts.tag)
+			tags[opts.tag] = [name]
+			return cmd
+		}
+		configure(cmd, func(queue) {
+			test.isEqual("heavy", queue)
+			return enabled
+		})
+		if !is_undefined(expectedTag) {
+			test.isEqual([expectedFile], tags[expectedTag])
+		}
+		for i, factor in (enabled ? [1, 2, 4] : [1]) {
+			if i > 0 { cmd = cmd._fallbackEntries().OOM[0].builder }
+			test.isEqual(expectedBytes * factor, fallback.ramBytes(cmd._ramRequest()))
+		}
+		test.isTrue(is_undefined(cmd._fallbackEntries()), "no further retries")
+		if f.isFormula(ram) {
+			ram = f.resolveAst(ram, tags, [expectedFile, "other.tsv"])
+		}
+	}
+	return func(bytes) {
+		return f.evaluateResource(ram, { size: func(files) {
+			test.isEqual([expectedFile], files)
+			return bytes
+		} }, "test")
+	}
+}
+
+TestClusteringWorkerMemory := func() {
+	for cpu in [16, 32, 64, 128] {
+		evaluate := check(func(cmd, supports) {
+			resources.clustering(cmd, cpu, undefined, "input", supports)
+		}, cpu, (32 + cpu / 2) * units.GiB, "input", "input.tsv")
+		test.isEqual(4 * units.GiB + cpu * 256 * units.MiB, evaluate(1))
+		test.isEqual((225 * 32 + 1536 + cpu * 256) * units.MiB, evaluate(32 * units.MiB))
+		test.isEqual((1536 + (225 + cpu * 5) * 108) * units.MiB, evaluate(108 * units.MiB))
+	}
+}
+
+TestResultMemory := func() {
+	evaluate := check(func(cmd, supports) {
+		resources.results(cmd, undefined, "table", supports)
+	}, 8, 32 * units.GiB, "table", "cloneTable.tsv")
+	test.isEqual(4 * units.GiB, evaluate(1))
+	test.isEqual(717 * units.MiB + 41 * units.GiB, evaluate(units.GiB))
+}
+
+TestMemoryOverrides := func() {
+	check(func(cmd, supports) {
+		resources.clustering(cmd, 128, 4.5, "input", supports)
+	}, 128, 4608 * units.MiB, "input", "input.tsv")
+	for example in [{ mem: 4.5, expected: 32 }, { mem: 83, expected: 41 }] {
+		check(func(cmd, supports) {
+			resources.results(cmd, example.mem, "table", supports)
+		}, 8, example.expected * units.GiB, "table", "cloneTable.tsv")
+	}
+}
+
+TestEmptyRequests := func() {
+	check(resources.emptyCheck, 1, 512 * units.MiB, undefined, undefined)
+	check(resources.emptyFiles, 1, units.GiB, undefined, undefined)
+}
