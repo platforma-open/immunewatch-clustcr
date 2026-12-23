@@ -1,3 +1,4 @@
+units := import("@platforma-sdk/workflow-tengo:units")
 self := import("@platforma-sdk/workflow-tengo:tpl")
 smart := import("@platforma-sdk/workflow-tengo:smart")
 pt := import("@platforma-sdk/workflow-tengo:pt")
@@ -50,7 +51,7 @@ self.body(func(args) {
 	deanonimizedTsv := args.clusteringResult
 	if !is_undefined(deanonimizedTsv) {
 		// Process TSV file using pt
-		wf := pt.workflow().mem("8GiB").cpu(2)
+		wf := pt.workflow().memSlope(0).memIntercept(8 * units.GiB).memFloor(8 * units.GiB).cpu(2)
 		
 		df := wf.frame(deanonimizedTsv, {
 			xsvType: "tsv",

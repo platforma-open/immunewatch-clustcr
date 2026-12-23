@@ -1,3 +1,4 @@
+units := import("@platforma-sdk/workflow-tengo:units")
 wf := import("@platforma-sdk/workflow-tengo:workflow")
 assets:= import("@platforma-sdk/workflow-tengo:assets")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
@@ -127,8 +128,12 @@ wf.body(func(args) {
 	if !is_undefined(args.mem) {
 		baseMemGiB = args.mem
 	}
-	defaultConvMem := string(int(math.max(16, baseMemGiB / 8))) + "GiB"
-	defaultConvCpu := 1
+	// A flat formula keeps the initial grant and allows PTabler to retry on OOM.
+	convBytes := int(math.max(16, baseMemGiB / 8)) * units.GiB
+	importOptions := {
+		splitDataAndSpec: true, cpu: 1,
+		memSlope: 0, memIntercept: convBytes, memFloor: convBytes
+	}
 
 	// Optional subset filter; both tables keep only its clonotypes, so only they are clustered
 	filterColumn := undefined
@@ -297,7 +302,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 1
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	abundancesPerClusterPf := xsv.importFile(clusteringAnalysis.output("abundancesPerCluster"), "tsv", {
 		axes: [{
@@ -342,7 +347,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	cloneToClusterPf := xsv.importFile(clusteringAnalysis.output("cloneToCluster"), "tsv", {
 		axes: [{
@@ -360,7 +365,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	cloneToClusterLinkPf := xsv.importFile(clusteringAnalysis.output("cloneToCluster"), "tsv", {
 		axes: [{
@@ -382,7 +387,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	seqColumns := [
 		{
@@ -477,7 +482,7 @@ wf.body(func(args) {
 		columns: seqColumns,
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	distancesPf := xsv.importFile(clusteringAnalysis.output("distanceToCentroid"), "tsv", {
 		axes: [{
@@ -501,7 +506,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	clusterRadiusPf := xsv.importFile(clusteringAnalysis.output("clusterRadius"), "tsv", {
 		axes: [{
@@ -524,7 +529,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	traceLabel := traceLabelLib.build(args, columns, sel)
 
@@ -597,7 +602,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 1
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	clusterToSeqTopPf := xsv.importFile(clusteringAnalysis.output("clusterToSeqTop"), "tsv", {
 		axes: [{
@@ -607,7 +612,7 @@ wf.body(func(args) {
 		columns: seqColumns,
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	clusterRadiusTopPf := xsv.importFile(clusteringAnalysis.output("clusterRadiusTop"), "tsv", {
 		axes: [{
@@ -629,7 +634,7 @@ wf.body(func(args) {
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+		}, importOptions)
 
 	bubblePlotPfBuilder := pframes.pFrameBuilder()
 	for pf in [abundancesTopPf, clusterToSeqTopPf, clusterRadiusTopPf] {
